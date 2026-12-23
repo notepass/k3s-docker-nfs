@@ -7,6 +7,10 @@ or libc), so `apk add nfs-utils` cannot be run in it. This image overlays the NF
 client binaries and their musl libraries from an Alpine 3.22 stage onto the official
 k3s root filesystem.
 
+## AI notice
+
+The contents of this repo where created with AI.
+
 ## What is included
 
 - nfs-utils client: `mount.nfs`, `mount.nfs4`, `umount.nfs`, `umount.nfs4`,
