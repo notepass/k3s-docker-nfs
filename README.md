@@ -71,6 +71,13 @@ docker build \
 - Manual runs (`workflow_dispatch`) accept `all` or a comma-separated list of
   version tags.
 
+`.github/workflows/sync-upstream-versions.yml` runs daily (and on manual dispatch)
+and checks the upstream `k3s-io/k3s` tags for new stable releases (`>= v1.35.5+k3s1`,
+no RCs). For each missing version it reads the Alpine version from that tag's
+`package/Dockerfile`, adds the `versions/<tag>.json` file, and commits/pushes it
+using the `notes-automation-app` GitHub App (`GH_APP_CLIENT_ID` variable and
+`GH_APP_KEY` secret). The push triggers the build workflow for the new configs.
+
 ## Use
 
 Replace the image in your k3s docker-compose / run command:

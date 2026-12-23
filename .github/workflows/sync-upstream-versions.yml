@@ -1,0 +1,97 @@
+name: Sync upstream k3s versions
+
+on:
+  schedule:
+    - cron: '0 5 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: k3s-nfs-sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    name: Add missing upstream k3s versions
+    runs-on: ubuntu-latest
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.GH_APP_CLIENT_ID }}
+          private-key: ${{ secrets.GH_APP_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          fetch-depth: 0
+
+      - name: Find and add missing upstream versions
+        id: sync
+        env:
+          UPSTREAM_REPO: k3s-io/k3s
+          MIN_VERSION: v1.35.5+k3s1
+        run: |
+          set -euo pipefail
+          tags_file="$(mktemp)"
+          trap 'rm -f "${tags_file}"' EXIT
+          git ls-remote --tags --refs "https://github.com/${UPSTREAM_REPO}.git" > "${tags_file}"
+
+          added=()
+          while read -r tag; do
+            # Only consider stable tags at or above the minimum version.
+            if [ "$(printf '%s\n%s\n' "${MIN_VERSION}" "${tag}" | sort -V | head -n1)" != "${MIN_VERSION}" ]; then
+              continue
+            fi
+
+            name="${tag/+/-}"
+            file="versions/${name}.json"
+            if [ -f "${file}" ]; then
+              continue
+            fi
+
+            sha="$(awk -v ref="refs/tags/${tag}" '$2 == ref { print $1 }' "${tags_file}")"
+            if [ -z "${sha}" ]; then
+              echo "::error::Could not resolve commit for tag ${tag}"
+              exit 1
+            fi
+
+            dockerfile="$(curl -fsSL --retry 3 "https://raw.githubusercontent.com/${UPSTREAM_REPO}/${sha}/package/Dockerfile")"
+            alpine="$(printf '%s\n' "${dockerfile}" | sed -n 's/^FROM alpine:\([^[:space:]]*\).*/\1/p' | head -n1)"
+            if ! printf '%s' "${alpine}" | grep -qE '^[0-9]+\.[0-9]+(\.[0-9]+)?$'; then
+              echo "::error::Could not determine Alpine version for ${tag} (got '${alpine}')"
+              exit 1
+            fi
+
+            printf '{\n  "k3s_version": "%s",\n  "alpine_version": "%s"\n}\n' "${name}" "${alpine}" > "${file}"
+            echo "Added ${file} (Alpine ${alpine})"
+            added+=("${name}")
+          done < <(sed -n 's#.*refs/tags/##p' "${tags_file}" | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+\+k3s[0-9]+$' | sort -V)
+
+          if [ "${#added[@]}" -eq 0 ]; then
+            echo "No new upstream versions found."
+            echo "added=" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+
+          added_list="$(IFS=', '; echo "${added[*]}")"
+          echo "added=${added_list}" >> "${GITHUB_OUTPUT}"
+
+      - name: Commit and push version configs
+        if: steps.sync.outputs.added != ''
+        env:
+          ADDED: ${{ steps.sync.outputs.added }}
+        run: |
+          set -euo pipefail
+          git add versions/
+          git -c user.name='notes-automation-app[bot]' \
+              -c user.email='notes-automation-app[bot]@users.noreply.github.com' \
+              commit -m "Add k3s version configs: ${ADDED}"
+          git pull --rebase origin "${GITHUB_REF_NAME}"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
