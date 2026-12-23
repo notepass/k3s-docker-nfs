@@ -1,10 +1,10 @@
 # k3s-nfs
 
-`rancher/k3s:v1.35.5-k3s1` with an NFS client installed.
+`rancher/k3s` with an NFS client installed, built for multiple k3s versions.
 
 The official k3s image is built `FROM scratch` (static binaries, no package manager
 or libc), so `apk add nfs-utils` cannot be run in it. This image overlays the NFS
-client binaries and their musl libraries from an Alpine 3.22 stage onto the official
+client binaries and their musl libraries from an Alpine stage onto the official
 k3s root filesystem.
 
 ## AI notice
@@ -26,11 +26,50 @@ The contents of this repo where created with AI.
 Server-side NFS daemons and the python-based tools (`nfsiostat`, etc.) are not
 included.
 
+## Versions
+
+Each version is configured by one JSON file in `versions/`, named after the image
+tag (the upstream k3s tag with `+` replaced by `-`):
+
+```json
+{
+  "k3s_version": "v1.35.5-k3s1",
+  "alpine_version": "3.22"
+}
+```
+
+Currently included:
+
+- `v1.35.5-k3s1` through `v1.35.12-k3s1` (Alpine 3.22)
+- `v1.36.0-k3s1` through `v1.36.8-k3s1` (Alpine 3.22)
+- `v1.37.0-k3s1` through `v1.37.4-k3s1` (Alpine 3.24)
+
+To add a version, add the corresponding `versions/<tag>.json` file. To rebuild an
+existing image with updated Alpine packages/tools, modify its config file (or
+change the `Dockerfile`, which rebuilds all versions).
+
 ## Build
 
 ```bash
-docker build -t k3s-nfs:v1.35.5-k3s1 .
+docker build \
+  --build-arg K3S_VERSION=v1.37.4-k3s1 \
+  --build-arg ALPINE_VERSION=3.24 \
+  -t k3s-nfs:v1.37.4-k3s1 .
 ```
+
+`K3S_VERSION` defaults to `v1.35.5-k3s1` and `ALPINE_VERSION` defaults to `3.22`.
+
+## GitHub Actions
+
+`.github/workflows/build-publish.yml` builds and pushes images to
+`ghcr.io/<owner>/<repo>:<version>` (multi-arch `linux/amd64` + `linux/arm64`).
+
+- Pushes to `main` build only the version configs added/modified between the
+  previous and current commit. Changes to the `Dockerfile`, `entrypoint.sh`, or the
+  workflow/script rebuild all versions. Deleted config files are ignored (already
+  published images are not removed).
+- Manual runs (`workflow_dispatch`) accept `all` or a comma-separated list of
+  version tags.
 
 ## Use
 
